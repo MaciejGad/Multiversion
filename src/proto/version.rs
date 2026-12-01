@@ -39,6 +39,8 @@ pub const KNOWN: &[VersionInfo] = &[
     VersionInfo { protocol: 754, name: "1.16.4" },
     VersionInfo { protocol: 753, name: "1.16.3" },
     VersionInfo { protocol: 751, name: "1.16.2" },
+    VersionInfo { protocol: 736, name: "1.16.1" },
+    VersionInfo { protocol: 735, name: "1.16" },
 ];
 
 pub const BACKEND: Version = Version { protocol: 777 };

@@ -359,7 +359,7 @@ pub fn set_everywhere(values: Vec<(String, String)>) {
 
 /// What [`set_everywhere`] is given: name and what it stands for.
 pub const EVERYWHERE_NAMES: [(&str, &str); 3] = [
-    ("versions", "the game versions that may join, like 1.16.2-26.3"),
+    ("versions", "the game versions that may join, like 1.16-26.3"),
     ("server_version", "the game version of the server itself"),
     ("plugin_version", "the version of this plugin"),
 ];

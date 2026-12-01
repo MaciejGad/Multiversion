@@ -128,7 +128,7 @@ fn err(msg: impl Into<String>) -> DecodeError {
     DecodeError::Other(msg.into())
 }
 
-fn lookup(table: &[u32], id: i32, missing: i32) -> i32 {
+pub(super) fn lookup(table: &[u32], id: i32, missing: i32) -> i32 {
     usize::try_from(id).ok().and_then(|i| table.get(i)).map_or(missing, |v| *v as i32)
 }
 
@@ -152,7 +152,7 @@ fn item(r: &mut Reader, w: &mut Writer) -> Result<()> {
 
 /// The 1.16 id of something that has the same name in both versions; `None` for what 1.17
 /// added, which a list of ids (a tag, a statistic) leaves out.
-fn same_name(table: &[u32], reverse: &[u32], id: i32) -> Option<i32> {
+pub(super) fn same_name(table: &[u32], reverse: &[u32], id: i32) -> Option<i32> {
     let old = *table.get(usize::try_from(id).ok()?)?;
     (reverse.get(old as usize).copied() == Some(id as u32)).then_some(old as i32)
 }
@@ -209,7 +209,7 @@ fn cut_mask(mask: &[i64], from: usize, count: usize) -> i32 {
 }
 
 /// Values packed `bits` wide, none of them across two longs.
-fn pack(values: impl ExactSizeIterator<Item = u32>, bits: u32) -> Vec<i64> {
+pub(super) fn pack(values: impl ExactSizeIterator<Item = u32>, bits: u32) -> Vec<i64> {
     let per_long = (64 / bits) as usize;
     let mut out = vec![0i64; values.len().div_ceil(per_long)];
     for (i, v) in values.enumerate() {
