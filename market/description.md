@@ -1,6 +1,6 @@
-# Multiversion — every 1.17+ player on one Pumpkin server
+# Multiversion — every player from 1.16.2 to 26.3 on one Pumpkin server
 
-**Multiversion** lets players on **Minecraft Java 1.17 through 26.3** join your Pumpkin server. Your friends no longer have to update, downgrade or install anything. It runs entirely inside the server as a WebAssembly plugin: **no proxy, no Java, no second process, no extra port.**
+**Multiversion** lets players on **Minecraft Java 1.16.2 through 26.3** (1.16.5 included) join your Pumpkin server. Your friends no longer have to update, downgrade or install anything. It runs entirely inside the server as a WebAssembly plugin: **no proxy, no Java, no second process, no extra port.**
 
 > **Note:** this plugin is an independent project. It has nothing to do with [Pumpkin-MC/pumpkin-java-multiversion](https://github.com/Pumpkin-MC/pumpkin-java-multiversion) and shares no code with it.
 
@@ -21,6 +21,7 @@
 | 1.19.1–1.19.2, 1.19 | translated, chat unsigned |
 | 1.18.2, 1.18–1.18.1 | translated, chat unsigned |
 | 1.17.1, 1.17 | translated, chat unsigned |
+| 1.16.4–1.16.5, 1.16.3, 1.16.2 | translated, chat unsigned, the world from Y 0 to 255 |
 
 ## Features
 
@@ -36,7 +37,7 @@
 - ⚡ **Light on the CPU and memory**: chunks are translated about four times faster than in 0.5.0 and everything about a tenth faster again in 0.6.1, the recipe book is converted once per game version instead of once per player, packets a version step does not change are handed on without being copied, its own fast connection encryption (about 3.6 times quicker than before), server-list pings answered from a one-second cache, compression memory only for connections that need it, and Pumpkin's link to the plugin can skip compression
 - 🌍 **13 languages, and yours**: every message, in game and in the console, comes from a language file (English, German, Spanish, French, Italian, Japanese, Korean, Dutch, Polish, Portuguese, Russian, Turkish, Chinese). Add a language by dropping a file in the `lang` folder, with no code or config change. Messages take the game's colour codes (`&c`, `&l`, `&#ff8800`) and placeholders such as `{versions}`; a guide in the folder lists them all
 - 📈 **Works with perfmon**: with the [perfmon](https://market.pumpkinmc.org/plugin/ID0WVaaw) plugin installed, `/perf plugins` shows this plugin's memory, CPU use and open connections, with nothing to set up
-- 🪶 **Self-contained**: one `.wasm` file (about 2.9 MB) and one config file
+- 🪶 **Self-contained**: one `.wasm` file (about 3.1 MB) and one config file
 
 ![Console](https://raw.githubusercontent.com/Xathr/Multiversion/main/market/screenshot-console.png)
 
@@ -49,6 +50,12 @@
 3. Stop the server, change those lines in `pumpkin.toml`, and start it again. The console prints `setup check passed`, or lists only the lines that are still wrong.
 
 It is the same on Linux and Windows. Players keep connecting to port 25565 as before; keep port 25566 closed in your firewall. Plugins can only write their own folder, which is why the `pumpkin.toml` edit is yours to make.
+
+## Why Pumpkin moves to a second, local port
+
+Players still connect to your normal port (25565) and nothing new has to be opened in your firewall. The plugin listens there, translates, and passes the traffic to Pumpkin on a port only the server itself can reach (25566).
+
+It works this way because the Pumpkin release this plugin is built for turns an older client away before any plugin sees its packets, so the plugin has to take the connections itself. Pumpkin is adding a way for plugins to translate packets inside the server, the way ViaVersion does on Paper. It is not part of a released plugin API yet. When it is, Multiversion can use it and the second port can go.
 
 ## Configuration
 
@@ -96,6 +103,7 @@ You can also change the public and backend ports, online mode, the server-list v
 - 1.20.2 and older players see 1.20.3's new blocks and mobs as similar older ones (breezes as blazes, the new tuff and copper blocks as their nearest match); crafter screens don't open for them.
 - 1.20 and 1.20.1 have no configuration step, so the plugin goes through it for them. Server resource packs are offered right after they join.
 - 1.19.3 and older have no display entities: those players see a text display as a floating name, an item display as the item itself and a block display as a floating block (blocks drawn in a special way, such as chests and signs, stay unseen). They see sniffers as ravagers and camels as donkeys, each with its real name.
+- 1.16.2 to 1.16.5 cannot show a world taller than 256 blocks: those players see everything from Y 0 to Y 255 and nothing below or above it, so caves under Y 0 are empty space to them. What 1.17 added shows as something older: deepslate as blackstone, copper as brick or iron, axolotls as tropical fish, goats as sheep, glow squid as squid, a spyglass as a stick. 1.16 and 1.16.1 are not supported.
 - 1.17.x players see the same world as 1.18 players; the one disc they lack ("otherside") shows as another disc.
 - 1.18.x players see what 1.19 added as something older: mud as coarse dirt, mangrove wood as other wood, sculk as dark blocks, frogs as rabbits, wardens as iron golems, allays as vexes, each with its real name.
 - 1.19, 1.19.1 and 1.19.2 sign chat in a way newer versions cannot check, and 1.18 and older do not sign chat at all. Their messages are sent unsigned, other players' chat reaches them as plain server messages, and they cannot chat on a server that enforces secure chat.
