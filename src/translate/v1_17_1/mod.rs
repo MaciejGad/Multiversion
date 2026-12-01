@@ -90,23 +90,23 @@ fn sound_id(id: i32) -> i32 {
     usize::try_from(id).ok().and_then(|i| d::SOUNDS.get(i)).map_or(0, |v| *v as i32)
 }
 
-fn nbt_copy(r: &mut Reader, w: &mut Writer) -> Result<()> {
+pub(super) fn nbt_copy(r: &mut Reader, w: &mut Writer) -> Result<()> {
     r.copy_to(w, |r| nbt::skip_named_optional(r))
 }
 
-fn varint_copy(r: &mut Reader, w: &mut Writer) -> Result<i32> {
+pub(super) fn varint_copy(r: &mut Reader, w: &mut Writer) -> Result<i32> {
     let v = r.varint()?;
     w.varint(v);
     Ok(v)
 }
 
-fn string_copy(r: &mut Reader, w: &mut Writer) -> Result<()> {
+pub(super) fn string_copy(r: &mut Reader, w: &mut Writer) -> Result<()> {
     w.string(r.string()?);
     Ok(())
 }
 
 /// An item stack with its id changed by `map`: present, id, count, data.
-fn item_with(r: &mut Reader, w: &mut Writer, map: fn(i32) -> i32) -> Result<()> {
+pub(super) fn item_with(r: &mut Reader, w: &mut Writer, map: fn(i32) -> i32) -> Result<()> {
     let present = r.bool()?;
     w.bool(present);
     if present {
@@ -252,14 +252,14 @@ fn entity_data(p: &[u8]) -> Result<Vec<u8>> {
     Ok(w.into_inner())
 }
 
-fn set_equipment(p: &[u8]) -> Result<Vec<u8>> {
+pub(super) fn set_equipment(p: &[u8], items: fn(i32) -> i32) -> Result<Vec<u8>> {
     let mut r = Reader::new(p);
     let mut w = Writer::with_capacity(p.len());
     varint_copy(&mut r, &mut w)?;
     loop {
         let slot = r.u8()?;
         w.u8(slot);
-        item(&mut r, &mut w)?;
+        item_with(&mut r, &mut w, items)?;
         if slot & 0x80 == 0 {
             break;
         }
@@ -298,19 +298,19 @@ fn cooldown(p: &[u8]) -> Result<Vec<u8>> {
     Ok(w.into_inner())
 }
 
-fn merchant_offers(p: &[u8]) -> Result<Vec<u8>> {
+pub(super) fn merchant_offers(p: &[u8], items: fn(i32) -> i32) -> Result<Vec<u8>> {
     let mut r = Reader::new(p);
     let mut w = Writer::with_capacity(p.len());
     varint_copy(&mut r, &mut w)?;
     let n = r.u8()?;
     w.u8(n);
     for _ in 0..n {
-        item(&mut r, &mut w)?; // first price
-        item(&mut r, &mut w)?; // what is sold
+        item_with(&mut r, &mut w, items)?; // first price
+        item_with(&mut r, &mut w, items)?; // what is sold
         let second = r.bool()?;
         w.bool(second);
         if second {
-            item(&mut r, &mut w)?;
+            item_with(&mut r, &mut w, items)?;
         }
         w.raw(r.bytes(1 + 4 + 4 + 4 + 4 + 4 + 4)?); // out of stock, uses, limit, xp, special price, multiplier, demand
     }
@@ -327,7 +327,7 @@ fn strings_copy(r: &mut Reader, w: &mut Writer) -> Result<()> {
 }
 
 /// UPDATE_ADVANCEMENTS: each advancement shown in the tree has an item as its icon.
-fn update_advancements(p: &[u8]) -> Result<Vec<u8>> {
+pub(super) fn update_advancements(p: &[u8], items: fn(i32) -> i32) -> Result<Vec<u8>> {
     let mut r = Reader::new(p);
     let mut w = Writer::with_capacity(p.len());
     w.bool(r.bool()?);
@@ -344,7 +344,7 @@ fn update_advancements(p: &[u8]) -> Result<Vec<u8>> {
         if display {
             string_copy(&mut r, &mut w)?; // title
             string_copy(&mut r, &mut w)?; // description
-            item(&mut r, &mut w)?;
+            item_with(&mut r, &mut w, items)?;
             varint_copy(&mut r, &mut w)?; // frame
             let flags = r.i32()?;
             w.i32(flags);
@@ -363,15 +363,15 @@ fn update_advancements(p: &[u8]) -> Result<Vec<u8>> {
     Ok(w.into_inner())
 }
 
-fn ingredient(r: &mut Reader, w: &mut Writer) -> Result<()> {
+fn ingredient(r: &mut Reader, w: &mut Writer, items: fn(i32) -> i32) -> Result<()> {
     let n = varint_copy(r, w)?;
     for _ in 0..n.max(0) {
-        item(r, w)?;
+        item_with(r, w, items)?;
     }
     Ok(())
 }
 
-fn update_recipes(p: &[u8]) -> Result<Vec<u8>> {
+pub(super) fn update_recipes(p: &[u8], items: fn(i32) -> i32) -> Result<Vec<u8>> {
     let mut r = Reader::new(p);
     let mut w = Writer::with_capacity(p.len());
     let n = varint_copy(&mut r, &mut w)?;
@@ -384,35 +384,35 @@ fn update_recipes(p: &[u8]) -> Result<Vec<u8>> {
                 string_copy(&mut r, &mut w)?; // group
                 let n = varint_copy(&mut r, &mut w)?;
                 for _ in 0..n.max(0) {
-                    ingredient(&mut r, &mut w)?;
+                    ingredient(&mut r, &mut w, items)?;
                 }
-                item(&mut r, &mut w)?;
+                item_with(&mut r, &mut w, items)?;
             }
             "crafting_shaped" => {
                 let width = varint_copy(&mut r, &mut w)?;
                 let height = varint_copy(&mut r, &mut w)?;
                 string_copy(&mut r, &mut w)?;
                 for _ in 0..width.max(0).saturating_mul(height.max(0)) {
-                    ingredient(&mut r, &mut w)?;
+                    ingredient(&mut r, &mut w, items)?;
                 }
-                item(&mut r, &mut w)?;
+                item_with(&mut r, &mut w, items)?;
             }
             "smelting" | "blasting" | "smoking" | "campfire_cooking" => {
                 string_copy(&mut r, &mut w)?;
-                ingredient(&mut r, &mut w)?;
-                item(&mut r, &mut w)?;
+                ingredient(&mut r, &mut w, items)?;
+                item_with(&mut r, &mut w, items)?;
                 w.raw(r.bytes(4)?); // experience
                 varint_copy(&mut r, &mut w)?; // time
             }
             "stonecutting" => {
                 string_copy(&mut r, &mut w)?;
-                ingredient(&mut r, &mut w)?;
-                item(&mut r, &mut w)?;
+                ingredient(&mut r, &mut w, items)?;
+                item_with(&mut r, &mut w, items)?;
             }
             "smithing" => {
-                ingredient(&mut r, &mut w)?;
-                ingredient(&mut r, &mut w)?;
-                item(&mut r, &mut w)?;
+                ingredient(&mut r, &mut w, items)?;
+                ingredient(&mut r, &mut w, items)?;
+                item_with(&mut r, &mut w, items)?;
             }
             _ => {}
         }
@@ -588,12 +588,12 @@ fn block_entity_data(p: &[u8]) -> Result<Option<Vec<u8>>> {
     Ok(Some(w.into_inner()))
 }
 
-fn bits_for(count: u32) -> u32 {
+pub(super) fn bits_for(count: u32) -> u32 {
     if count <= 1 { 0 } else { 32 - (count - 1).leading_zeros() }
 }
 
 /// The `count` values packed `bits` wide in `longs`, none of them across two longs.
-fn unpack(longs: &[i64], bits: u32, count: usize) -> Vec<u32> {
+pub(super) fn unpack(longs: &[i64], bits: u32, count: usize) -> Vec<u32> {
     let per_long = 64 / (bits as usize).clamp(1, 64);
     let mask = if bits >= 32 { u64::from(u32::MAX) } else { (1u64 << bits) - 1 };
     let mut out = Vec::with_capacity(count);
@@ -829,15 +829,15 @@ impl V1_18To1_17_1 {
             COOLDOWN => cooldown(p).map_err(e)?,
             LEVEL_EVENT => level_event(p).map_err(e)?,
             LEVEL_PARTICLES => level_particles(p).map_err(e)?,
-            MERCHANT_OFFERS => merchant_offers(p).map_err(e)?,
+            MERCHANT_OFFERS => merchant_offers(p, item_id).map_err(e)?,
             SET_ENTITY_DATA => entity_data(p).map_err(e)?,
-            SET_EQUIPMENT => set_equipment(p).map_err(e)?,
+            SET_EQUIPMENT => set_equipment(p, item_id).map_err(e)?,
             SET_OBJECTIVE | SET_PLAYER_TEAM => name_first(p).map_err(e)?,
             SET_DISPLAY_OBJECTIVE => set_display_objective(p).map_err(e)?,
             SET_SCORE => set_score(p).map_err(e)?,
             SOUND | SOUND_ENTITY => sound(p).map_err(e)?,
-            UPDATE_ADVANCEMENTS => update_advancements(p).map_err(e)?,
-            UPDATE_RECIPES => super::memo::cached(11711, p, || update_recipes(p)).map_err(e)?,
+            UPDATE_ADVANCEMENTS => update_advancements(p, item_id).map_err(e)?,
+            UPDATE_RECIPES => super::memo::cached(11711, p, || update_recipes(p, item_id)).map_err(e)?,
             UPDATE_TAGS => update_tags(p).map_err(e)?,
             _ => std::mem::take(&mut pkt.payload),
         };

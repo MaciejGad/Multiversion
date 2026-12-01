@@ -18,7 +18,8 @@ D = json.load(open(f"{repo}/mappings/diff/mapping-{new}to{old}.json"))
 
 def apply_materials(name):
     """Diff "materials": rename a wood/material family, e.g. poplar_planks -> birch_planks."""
-    for mat, repl in D.get("materials", {}).items():
+    # the longest name first: "cobbled_deepslate" before "deepslate"
+    for mat, repl in sorted(D.get("materials", {}).items(), key=lambda kv: -len(kv[0])):
         if re.search(rf"(^|_){mat}(_|$)", name):
             # Older diffs give {"to": ..., "words": {...}}: other words to swap in the same name
             # (bamboo_block -> birch_wood, bamboo_raft -> birch_boat).
@@ -150,11 +151,17 @@ emit("SOUNDS", "sounds", fallback_default=0)
 emit("BLOCK_ENTITIES", "blockentities", fallback_default=0)
 emit("MENUS", "menus", fallback_default=0)
 emit("ATTRIBUTES", "attributes", fallback_default=0)
-emit("ARGUMENT_TYPES", "argumenttypes", fallback_default=O["argumenttypes"].index("brigadier:string"))
+if "argumenttypes" in O:
+    emit("ARGUMENT_TYPES", "argumenttypes", fallback_default=O["argumenttypes"].index("brigadier:string"))
 emit("RECIPE_SERIALIZERS", "recipe_serializers", fallback_default=0)
 emit("SLOT_DISPLAYS", "slot_displays", fallback_default=0)
-sections.append("pub static NEW_ARGUMENT_TYPE_NAMES: [&str; %d] = [%s];" % (len(N["argumenttypes"]), ",".join(json.dumps(n) for n in N["argumenttypes"])))
-sections.append("pub static OLD_ARGUMENT_TYPE_NAMES: [&str; %d] = [%s];" % (len(O["argumenttypes"]), ",".join(json.dumps(n) for n in O["argumenttypes"])))
+# The custom statistics ("play time", "jump", ...), where the mapping data lists them.
+if "statistics" in N and "statistics" in O and old.startswith("1.16"):
+    emit("STATISTICS", "statistics", fallback_default=0)
+# Mapping data before 1.18 does not list the argument types.
+if "argumenttypes" in N and "argumenttypes" in O:
+    sections.append("pub static NEW_ARGUMENT_TYPE_NAMES: [&str; %d] = [%s];" % (len(N["argumenttypes"]), ",".join(json.dumps(n) for n in N["argumenttypes"])))
+    sections.append("pub static OLD_ARGUMENT_TYPE_NAMES: [&str; %d] = [%s];" % (len(O["argumenttypes"]), ",".join(json.dumps(n) for n in O["argumenttypes"])))
 if "slot_displays" in N:
     sections.append("pub static NEW_SLOT_DISPLAY_NAMES: [&str; %d] = [%s];" % (len(N["slot_displays"]), ",".join(json.dumps(n) for n in N["slot_displays"])))
 sections.append("pub static NEW_ENTITY_NAMES: [&str; %d] = [%s];" % (len(N["entities"]), ",".join(json.dumps(n) for n in N["entities"])))
