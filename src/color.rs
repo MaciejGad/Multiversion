@@ -122,6 +122,18 @@ pub fn codes(text: &str) -> String {
     while i < chars.len() {
         let c = chars[i];
         let next = chars.get(i + 1).copied();
+        // a new line starts plain, the same in chat, on the kick screen and in the console
+        if c == '\n' {
+            if coloured && (look != Look::default() || rgb.is_some()) && enabled {
+                out.push_str("\x1b[0m");
+            }
+            look = Look::default();
+            rgb = None;
+            console = None;
+            out.push(c);
+            i += 1;
+            continue;
+        }
         if !(c == '&' || c == '§') || next.is_none() {
             out.push(c);
             i += 1;

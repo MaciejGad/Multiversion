@@ -318,6 +318,22 @@ Players on versions before 1.16 see white where a `&#rrggbb` colour is used.
 "kick.server_starting": "&6The server is starting up. &7Please try again in a moment."
 ```
 
+### More than one line
+
+Give a text as a list of lines, each in quotes:
+
+```json
+"kick.unsupported_version": [
+  "&c&lWrong version!",
+  "&7This server supports &a{versions}&7.",
+  "&7You are on &e{client}&7."
+]
+```
+
+or write `\n` where a new line starts: `"&cFirst line\n&7Second line"`. Every line starts in the
+plain colour again, so give each line its own colour code. It works on the kick screen, in chat
+and in the console, where each line gets the `[Multiversion]` tag.
+
 ### Placeholders
 
 A `{placeholder}` is replaced when the message is shown. Each message has its own (listed in
@@ -328,6 +344,46 @@ A `{placeholder}` is replaced when the message is shown. Each message has its ow
 | `{versions}` | the game versions that may join, like `1.16-26.3` |
 | `{server_version}` | the game version of the server itself |
 | `{plugin_version}` | the version of this plugin |
+
+These messages also have their own (each is filled in only in its own message):
+
+<details><summary>Every message with placeholders of its own</summary>
+
+| Message | Its own placeholders |
+|---|---|
+| `command.status_summary` | `{players}` `{versions}` |
+| `console.accepting` | `{address}` |
+| `console.backend_connect_failed` | `{error}` |
+| `console.backend_framing_error` | `{error}` |
+| `console.backend_not_local` | `{address}` |
+| `console.backend_packet_error` | `{player}` `{error}` |
+| `console.backend_refused` | `{player}` `{reason}` |
+| `console.join_native` | `{auth}` |
+| `console.join_translated` | `{server}` `{auth}` |
+| `console.language_file_problem` | `{problem}` |
+| `console.language_missing` | `{language}` `{file}` |
+| `console.languages_detail` | `{count}` `{language}` |
+| `console.listener` | `{reason}` |
+| `console.moved_messages` | `{count}` `{file}` |
+| `console.session_check_failed` | `{player}` `{error}` |
+| `console.setup_needed_many` | `{count}` |
+| `console.setup_passed_detail` | `{address}` |
+| `console.setup_unclear` | `{reason}` |
+| `kick.protocol_error` | `{error}` |
+| `kick.unsupported_version` | `{versions}` `{client}` |
+| `update.click_to_run` | `{command}` |
+| `update.console.available` | `{latest}` |
+| `update.console.available_detail` | `{current}` |
+| `update.console.current` | `{current}` |
+| `update.console.current_detail` | `{latest}` |
+| `update.console.download_failed` | `{error}` |
+| `update.console.downloaded_next` | `{path}` |
+| `update.console.failed` | `{error}` |
+| `update.out` | `{latest}` |
+| `update.runs` | `{current}` |
+| `version.protocol` | `{number}` |
+
+</details>
 - **After a plugin update** the files the plugin wrote are brought up to date: new texts are
   added, and a text you never changed takes the plugin's new wording. A text you reworded is
   kept as you wrote it.

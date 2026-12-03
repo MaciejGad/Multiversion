@@ -66,6 +66,16 @@ pub fn fill(text: &str, values: &[(&str, &str)]) -> String {
     out
 }
 
+/// A text as a language file gives it: a string, or a list of lines (shown one under the
+/// other). `None` for anything else.
+pub fn text_of(value: &serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::String(text) => Some(text.clone()),
+        serde_json::Value::Array(lines) => lines.iter().map(|line| line.as_str()).collect::<Option<Vec<_>>>().map(|lines| lines.join("\n")),
+        _ => None,
+    }
+}
+
 /// Every language the plugin has text in.
 #[derive(Debug, Clone)]
 pub struct Catalog {
@@ -94,7 +104,7 @@ impl Catalog {
         let mut count = 0;
         for (key, value) in texts {
             // anything that isn't text (a comment object, a number) is left out
-            if let serde_json::Value::String(text) = value {
+            if let Some(text) = text_of(&value) {
                 language.insert(key, text);
                 count += 1;
             }
@@ -203,7 +213,7 @@ const OWN_FILE_BELOW: usize = 10;
 /// A language file after a plugin update: texts it lacks are added, and a text that is still
 /// what the plugin wrote last time (`shipped`) takes the plugin's new wording. A text the
 /// admin changed stays. `None` when the file is already up to date.
-pub fn brought_up_to_date(have: &Texts<String>, shipped: Option<&Texts<String>>, bundled: &Texts<String>) -> Option<Texts<String>> {
+pub fn brought_up_to_date<T: Clone + PartialEq>(have: &Texts<T>, shipped: Option<&Texts<T>>, bundled: &Texts<T>) -> Option<Texts<T>> {
     let mut new = have.clone();
     for (key, text) in bundled {
         match have.get(key) {
@@ -232,14 +242,14 @@ pub fn load_folder(folder: &str) -> (Catalog, Vec<String>) {
     // What the plugin wrote into each built-in language's file last time, so that a text the
     // admin never touched can follow the plugin when its wording changes.
     let record_path = format!("{folder}/.shipped");
-    let mut record: Texts<Texts<String>> = std::fs::read_to_string(&record_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let mut record: Texts<Texts<serde_json::Value>> = std::fs::read_to_string(&record_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let record_before = record.clone();
     for (code, json) in BUNDLED {
         let path = format!("{folder}/{code}.json");
-        let Ok(bundled) = serde_json::from_str::<Texts<String>>(json) else { continue };
+        let Ok(bundled) = serde_json::from_str::<Texts<serde_json::Value>>(json) else { continue };
         let written = match std::fs::read_to_string(&path) {
             Err(_) => std::fs::write(&path, json),
-            Ok(text) => match serde_json::from_str::<Texts<String>>(&text) {
+            Ok(text) => match serde_json::from_str::<Texts<serde_json::Value>>(&text) {
                 // A short file with nothing on record is the admin's own: a few reworded texts
                 // over the built-in ones. It is read as it is and never written to.
                 Ok(have) if !record.contains_key(*code) && have.len() < OWN_FILE_BELOW => continue,
@@ -409,6 +419,15 @@ pub fn guide() -> String {
          A colour ends the bold, italic and so on before it, as in the game: write &c&l for\n\
          bold red, not &l&c. The section sign works in place of &.\n\n\
          Example:  \"kick.server_starting\": \"&6The server is starting up. &7Please try again in a moment.\"\n\n\
+         MORE THAN ONE LINE\n\
+         ------------------\n\
+         Give a text as a list of lines, each in quotes:\n\n\
+         \x20 \"kick.unsupported_version\": [\n\
+         \x20   \"&cThis server supports Minecraft {versions}.\",\n\
+         \x20   \"&7You are on {client}.\"\n\
+         \x20 ]\n\n\
+         or put \\n where a new line starts: \"&cFirst line\\n&7Second line\". Every line\n\
+         starts in the plain colour again, so give each one its own colour code.\n\n\
          PLACEHOLDERS\n\
          ------------\n\
          A {placeholder} is replaced when the message is shown. These work in every message:\n\n",
@@ -665,6 +684,29 @@ mod tests {
         assert_eq!(fill_all("{versions} {server_version}", &[("versions", "mine")]), "mine 26.3");
         set_everywhere(Vec::new());
         assert_eq!(fill_all("{versions}", &[]), "{versions}");
+    }
+
+    #[test]
+    fn a_text_can_have_more_than_one_line() {
+        let mut catalog = Catalog::bundled();
+        // a list of lines, or a new line written as \n; anything else in a list is not a text
+        catalog.add("en_us", r#"{"kick.server_starting": ["&cLine one", "&7two {client}"], "kick.internal_error": "first\nsecond", "kick.protocol_error": ["a", 3]}"#).unwrap();
+        assert_eq!(catalog.get("en_us", "kick.server_starting"), "&cLine one\n&7two {client}");
+        assert_eq!(catalog.get("en_us", "kick.internal_error"), "first\nsecond");
+        assert_eq!(catalog.get("en_us", "kick.protocol_error"), built_in_english("kick.protocol_error").unwrap());
+        // each line starts plain: its colour is the one it gives itself
+        let v: serde_json::Value = serde_json::from_str(&catalog.kick_component("en_us", 767, "kick.server_starting", &[("client", "1.16")])).unwrap();
+        let parts: Vec<(&str, &str)> = v["extra"].as_array().unwrap().iter().map(|p| (p["text"].as_str().unwrap(), p["color"].as_str().unwrap())).collect();
+        assert_eq!(parts, [("Line one", "red"), ("\n", "white"), ("two 1.16", "gray")]);
+        catalog.add("en_us", r#"{"kick.server_starting": "&cred\nplain"}"#).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&catalog.kick_component("en_us", 767, "kick.server_starting", &[])).unwrap();
+        assert_eq!((v["extra"][0]["text"].as_str(), v["extra"][1]["text"].as_str(), v["extra"][1]["color"].as_str()), (Some("red"), Some("\nplain"), Some("white")));
+        assert_eq!(catalog.kick_component("en_us", 767, "kick.internal_error", &[]), r#"{"text":"first\nsecond"}"#);
+        // a file with a list in it is still brought up to date after a plugin update
+        let file: Texts<serde_json::Value> = serde_json::from_str(r#"{"a": ["one", "two"]}"#).unwrap();
+        let bundled: Texts<serde_json::Value> = serde_json::from_str(r#"{"a": "one", "b": "new"}"#).unwrap();
+        let new = brought_up_to_date(&file, Some(&bundled), &bundled).unwrap();
+        assert_eq!((new["a"].clone(), new["b"].clone()), (serde_json::json!(["one", "two"]), serde_json::json!("new")));
     }
 
     #[test]

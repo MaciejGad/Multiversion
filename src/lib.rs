@@ -377,9 +377,12 @@ pub mod log {
         drop(seen);
         warn(msg);
     }
+    /// Each line of a message with the plugin's tag in front, so a text of several lines
+    /// reads as the plugin's on every line.
     #[cfg(target_arch = "wasm32")]
     fn tagged(msg: &str) -> String {
-        format!("{} {msg}", crate::color::tag("[Multiversion]"))
+        let tag = crate::color::tag("[Multiversion]");
+        msg.split('\n').map(|line| format!("{tag} {line}")).collect::<Vec<_>>().join("\n")
     }
     #[cfg(target_arch = "wasm32")]
     pub fn info(msg: &str) {
