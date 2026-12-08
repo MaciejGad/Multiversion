@@ -112,18 +112,24 @@ pub struct Entities {
     /// `coordinate_scale` per dimension type registry index.
     dimension_scales: Vec<f64>,
     current_dimension: i32,
+    /// The client's own entity id (from the login), which stays a player across respawns.
+    own: Option<i32>,
 }
 
 impl Default for Entities {
     fn default() -> Self {
-        Self { types: HashMap::new(), mannequins: HashMap::new(), yaw: 0.0, pitch: 0.0, dimension_scales: Vec::new(), current_dimension: -1 }
+        Self { types: HashMap::new(), mannequins: HashMap::new(), yaw: 0.0, pitch: 0.0, dimension_scales: Vec::new(), current_dimension: -1, own: None }
     }
 }
 
 impl Entities {
+    /// Forgets the entities of the world the player left; the player itself is still there.
     pub fn clear(&mut self) {
         self.types.clear();
         self.mannequins.clear();
+        if let Some(own) = self.own {
+            self.types.insert(own, entity_id("player"));
+        }
     }
 
     pub fn set_dimension_scales(&mut self, scales: Vec<f64>) {
@@ -247,6 +253,7 @@ impl Entities {
         // The client's own player is never spawned with ADD_ENTITY, so its player-only entity
         // data (shoulder parrots, moved indexes) would go untranslated without this.
         let own = r.i32()?;
+        self.own = Some(own);
         self.types.insert(own, entity_id("player"));
         r.bool()?;
         r.list(|r| r.string().map(|_| ()))?;
@@ -542,6 +549,11 @@ mod tests {
         let tag = nbt::read(&mut r).unwrap();
         assert!(tag.get("id").is_none(), "empty shoulder is an empty compound");
         assert_eq!(r.u8().unwrap(), 0xff);
+        // still the player after dying or changing world, when every other entity is forgotten
+        e.types.insert(8, entity_id("zombie"));
+        e.clear();
+        assert_eq!(e.set_entity_data(&items, &misc, &p.buf).unwrap(), out);
+        assert!(!e.types.contains_key(&8));
     }
 
     #[test]
