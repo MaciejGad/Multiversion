@@ -293,9 +293,15 @@ impl Misc {
                 Self::slot_display(items, r, w)?;
             }
             "smithing_trim" => {
-                for _ in 0..3 {
-                    Self::slot_display(items, r, w)?;
-                }
+                Self::slot_display(items, r, w)?; // base
+                Self::slot_display(items, r, w)?; // material
+                // the pattern: a registry entry, or one written out (asset, description, decal)
+                items.holder(r, w, Reg::Same, |_, r, w| {
+                    Items::copy_string(r, w)?;
+                    Items::copy_nbt(r, w)?;
+                    Items::copy_bool(r, w)?;
+                    Ok(())
+                })?;
             }
             "composite" => {
                 let n = Items::copy_varint(r, w)?;

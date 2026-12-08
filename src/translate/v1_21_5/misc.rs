@@ -345,9 +345,15 @@ impl Misc {
             "item_stack" => items.item_stack(r, w)?,
             "tag" => copy_string(r, w)?,
             "smithing_trim" => {
-                for _ in 0..3 {
-                    self.slot_display(items, r, w)?;
-                }
+                self.slot_display(items, r, w)?; // base
+                self.slot_display(items, r, w)?; // material
+                // the pattern: a registry entry, or one written out (asset, description, decal)
+                items.holder(r, w, Reg::Same, |_, r, w| {
+                    copy_string(r, w)?;
+                    copy_nbt(r, w)?;
+                    copy_bool(r, w)?;
+                    Ok(())
+                })?;
             }
             "with_remainder" => {
                 self.slot_display(items, r, w)?;

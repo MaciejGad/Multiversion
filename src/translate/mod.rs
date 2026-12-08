@@ -359,6 +359,33 @@ mod chain_tests {
         }
     }
 
+    /// A smithing-trim recipe names its pattern by a registry reference (or writes it out) from
+    /// 1.21.5 on; before, the pattern was a third item. A recipe after it must still be read.
+    #[test]
+    fn smithing_trim_recipes_reach_every_version() {
+        const PLACE_GHOST_RECIPE: i32 = 64;
+        // 26.3: container 1, a smithing recipe (4) whose result shows a trim (slot display 8)
+        let ghost = |pattern: &[u8]| {
+            let mut p = vec![1, 4, 0, 0, 0, 8, 0, 0];
+            p.extend_from_slice(pattern);
+            p.push(0); // the crafting station
+            p
+        };
+        // pattern 3 of the registry, and one written out: asset, description, decal
+        let by_id = [4u8];
+        let mut written = vec![0u8, 3];
+        written.extend_from_slice(b"a:b");
+        written.extend_from_slice(&[10, 0, 1]);
+        for pattern in [&by_id[..], &written[..]] {
+            for (protocol, want) in [(776, ghost(pattern)), (770, [&[1u8, 4, 0, 0, 0, 5, 0, 0][..], pattern, &[0]].concat()), (769, vec![1, 4, 0, 0, 0, 5, 0, 0, 0, 0])] {
+                let mut chain = Chain::for_client(Version { protocol }).unwrap();
+                let out = chain.clientbound(State::Play, Packet::new(PLACE_GHOST_RECIPE, ghost(pattern))).unwrap();
+                assert_eq!(out.len(), 1, "{protocol}");
+                assert_eq!(out[0].payload, want, "{protocol}");
+            }
+        }
+    }
+
     /// The game profile 1.20.1 expects is uuid, name and properties, nothing after.
     #[test]
     fn login_finished_formats() {
