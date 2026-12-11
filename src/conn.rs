@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 use crate::auth::{Profile, Property};
 use crate::color;
 use crate::config;
-use crate::config::Config;
+use crate::config::{Config, LoginRoute};
 use crate::crypto::{self, ServerKeys};
 use crate::net::reactor::Token;
 use crate::platform::now_millis;
@@ -49,6 +49,8 @@ pub enum Phase {
     StatusBackendHandshake,
     StatusBackendWait,
     LoginStart,
+    /// Asking the Mojang API whether the name belongs to an account (`[auth].offline_guests`).
+    LoginLookUpName,
     /// Encryption request sent, waiting for the key response.
     LoginAwaitKey,
     /// hasJoined in flight.
@@ -72,6 +74,9 @@ pub enum Action {
     ConnectBackend,
     /// Start a session check; the proxy registers the pollable.
     StartAuth { username: String, server_hash: String, ip: Option<String> },
+    /// Ask the Mojang API whether an account has this name; the proxy answers with
+    /// `on_name_lookup`.
+    LookUpName(String),
     /// Pumpkin's server-list reply, to reuse for pings in the next moment.
     CacheStatus(String),
     /// Close this connection's link to Pumpkin (after flushing), keeping the client.
@@ -95,6 +100,8 @@ pub struct Connection {
     pub username: String,
     pub client_uuid: u128,
     pub profile: Option<Profile>,
+    /// Joined without an account while others are checked (`[auth].offline_guests`).
+    pub guest: bool,
     verify_token: Vec<u8>,
     pub chain: Option<Chain>,
     /// For clients on Pumpkin's own version: corrects the few packets Pumpkin sends that a
@@ -136,6 +143,7 @@ impl Connection {
             username: String::new(),
             client_uuid: 0,
             profile: None,
+            guest: false,
             verify_token: Vec::new(),
             chain: None,
             native_repair: None,
@@ -185,7 +193,7 @@ impl Connection {
         let mut w = Writer::new();
         w.string(json);
         let pkt = Packet::new(ids::LOGIN_C_DISCONNECT, w.into_inner());
-        if matches!(self.phase, Phase::LoginStart | Phase::LoginAwaitKey | Phase::LoginAuth | Phase::BackendConnecting | Phase::BackendLogin) {
+        if matches!(self.phase, Phase::LoginStart | Phase::LoginLookUpName | Phase::LoginAwaitKey | Phase::LoginAuth | Phase::BackendConnecting | Phase::BackendLogin) {
             self.client_pkt(&pkt, out);
         }
         self.phase = Phase::Closed;
@@ -226,7 +234,7 @@ impl Connection {
             Phase::Status | Phase::StatusBackendHandshake | Phase::StatusBackendWait => self.handle_status(id, &payload, shared, out),
             Phase::LoginStart => self.handle_login_start(id, &payload, shared, out),
             Phase::LoginAwaitKey => self.handle_login_key(id, &payload, shared, out),
-            Phase::LoginAuth | Phase::BackendConnecting | Phase::BackendLogin => {
+            Phase::LoginLookUpName | Phase::LoginAuth | Phase::BackendConnecting | Phase::BackendLogin => {
                 // Clients send nothing here (cookie responses aside); ignore.
                 Ok(())
             }
@@ -245,7 +253,7 @@ impl Connection {
     /// did for it): both sides enter configuration. Tell the backend, release held packets.
     fn enter_configuration(&mut self, shared: &Shared, out: &mut Vec<Action>) {
         if config::get().logging.joins {
-            let auth = crate::i18n::console(if shared.config.auth.online_mode { "console.online" } else { "console.offline" }, &[]);
+            let auth = crate::i18n::console(if self.guest { "console.guest" } else if shared.config.auth.online_mode { "console.online" } else { "console.offline" }, &[]);
             let how = match &self.chain {
                 Some(c) if !c.is_passthrough() => crate::i18n::console("console.join_translated", &[("server", &crate::proto::version::BACKEND.name()), ("auth", &auth)]),
                 _ => crate::i18n::console("console.join_native", &[("auth", &auth)]),
@@ -414,18 +422,54 @@ impl Connection {
         let uuid = start.uuid.unwrap_or_else(|| offline_uuid(&name));
         self.username = name.clone();
         self.client_uuid = uuid;
-        let online = shared.config.auth.online_mode;
-        debug_log(out, || format!("{} login start as {name} ({} mode)", self.peer, if online { "online" } else { "offline" }));
-        if shared.config.auth.online_mode {
-            self.verify_token = crypto::random_bytes(4);
-            let pkt = self.encode_encryption_request(shared.keys.public_der()?);
-            self.client_pkt(&pkt, out);
-            self.phase = Phase::LoginAwaitKey;
-            Ok(())
-        } else {
-            self.profile = Some(Profile { id: offline_uuid(&name), name, properties: Vec::new() });
-            self.after_auth(shared, out);
-            Ok(())
+        let auth = &shared.config.auth;
+        let mode = if auth.hybrid() { "online, guests offline" } else if auth.online_mode { "online" } else { "offline" };
+        debug_log(out, || format!("{} login start as {name} ({mode} mode)", self.peer));
+        self.follow_route(auth.route(&name, None), shared, out)
+    }
+
+    fn follow_route(&mut self, route: LoginRoute, shared: &Shared, out: &mut Vec<Action>) -> Result<(), String> {
+        match route {
+            LoginRoute::Account => {
+                self.verify_token = crypto::random_bytes(4);
+                let pkt = self.encode_encryption_request(shared.keys.public_der()?);
+                self.client_pkt(&pkt, out);
+                self.phase = Phase::LoginAwaitKey;
+            }
+            LoginRoute::LookUpName => {
+                debug_log(out, || format!("{} asking whether an account has this name", self.username));
+                self.phase = Phase::LoginLookUpName;
+                out.push(Action::LookUpName(self.username.clone()));
+            }
+            LoginRoute::Guest => {
+                self.guest = shared.config.auth.hybrid();
+                let name = self.username.clone();
+                self.profile = Some(Profile { id: offline_uuid(&name), name, properties: Vec::new() });
+                self.after_auth(shared, out);
+            }
+        }
+        Ok(())
+    }
+
+    /// Called by the proxy with the Mojang API's answer about the name: `Ok(true)` if an
+    /// account has it, `Ok(false)` if none does.
+    pub fn on_name_lookup(&mut self, result: Result<bool, String>, shared: &Shared, out: &mut Vec<Action>) {
+        if self.phase != Phase::LoginLookUpName {
+            return;
+        }
+        match result {
+            Ok(premium) => {
+                debug_log(out, || format!("{} {}", self.username, if premium { "belongs to an account: logging in with it" } else { "has no account: joining as a guest" }));
+                let route = shared.config.auth.route(&self.username, Some(premium));
+                if let Err(e) = self.follow_route(route, shared, out) {
+                    self.kick_json(&e, out);
+                }
+            }
+            Err(e) => {
+                // Without an answer a guest could be using a real player's name: refuse.
+                err_log(out, color::bad(&crate::i18n::console("console.name_lookup_failed", &[("player", &self.username), ("error", &e)])));
+                self.kick_key("kick.auth_servers_down", &[], out);
+            }
         }
     }
 
@@ -473,7 +517,9 @@ impl Connection {
                 self.after_auth(shared, out);
             }
             crate::auth::AuthOutcome::InvalidSession => {
-                self.kick_key("kick.invalid_session", &[], out);
+                // With guests allowed, only names kept for accounts get here.
+                let key = if shared.config.auth.hybrid() { "kick.protected_name" } else { "kick.invalid_session" };
+                self.kick_key(key, &[], out);
             }
             crate::auth::AuthOutcome::Error(e) => {
                 err_log(out, color::bad(&crate::i18n::console("console.session_check_failed", &[("player", &self.username), ("error", &e)])));

@@ -37,6 +37,10 @@ struct ProxyHandler {
     backend_of: HashMap<Token, Token>,
     /// external pollable id -> (client token, pending auth)
     auths: HashMap<u32, (Token, PendingAuth)>,
+    /// external pollable id -> (client token, name, pending lookup of whether an account has it)
+    lookups: HashMap<u32, (Token, String, PendingAuth)>,
+    /// What the Mojang API said about names lately (`[auth].offline_guests`).
+    names: crate::names::NameCache,
     /// Pumpkin's last server-list reply and when it arrived (ms).
     status_cache: Option<(u64, String)>,
     /// How many players are in the game and a sum over who they are, as of the last time the
@@ -99,6 +103,19 @@ impl ProxyHandler {
                         }
                     }
                 }
+                Action::LookUpName(name) => {
+                    if let Some(answer) = self.names.get(&name, now_millis()) {
+                        self.answer_lookup(reactor, client, Ok(answer == crate::names::NameAnswer::Premium));
+                        continue;
+                    }
+                    match auth::start_name_lookup(&self.config.auth.profile_server, &name) {
+                        Ok(pending) => {
+                            let id = reactor.watch(pending.pollable());
+                            self.lookups.insert(id, (client, name, pending));
+                        }
+                        Err(e) => self.answer_lookup(reactor, client, Err(e)),
+                    }
+                }
                 Action::Close(reason) => {
                     self.close(reactor, client, &reason, false);
                 }
@@ -114,6 +131,16 @@ impl ProxyHandler {
                 Action::Log(msg) => log::info(&msg),
             }
         }
+    }
+
+    /// Hands the answer about a player's name to their connection.
+    fn answer_lookup(&mut self, reactor: &mut Reactor, client: Token, result: Result<bool, String>) {
+        let mut actions = Vec::new();
+        if let Some(c) = self.conns.get_mut(&client) {
+            let shared = Shared { config: &self.config, keys: &self.keys, backend_addr: self.backend_addr, cached_status: fresh_status(&self.status_cache) };
+            c.on_name_lookup(result, &shared, &mut actions);
+        }
+        self.apply(reactor, client, actions);
     }
 
     /// The setup check has its answer: hang up and tell the console.
@@ -300,6 +327,23 @@ impl Handler for ProxyHandler {
                     self.drive_update(reactor, flow.advance());
                     return;
                 }
+                if let Some((client, name, pending)) = self.lookups.remove(&id) {
+                    let result = match auth::advance(pending) {
+                        auth::Progress::Pending(pending) => {
+                            let id = reactor.watch(pending.pollable());
+                            self.lookups.insert(id, (client, name, pending));
+                            return;
+                        }
+                        auth::Progress::Done(auth::AuthOutcome::Ok(_)) => Ok(crate::names::NameAnswer::Premium),
+                        auth::Progress::Done(auth::AuthOutcome::InvalidSession) => Ok(crate::names::NameAnswer::Free),
+                        auth::Progress::Done(auth::AuthOutcome::Error(e)) => Err(e),
+                    };
+                    if let Ok(answer) = result {
+                        self.names.put(&name, answer, now_millis());
+                    }
+                    self.answer_lookup(reactor, client, result.map(|a| a == crate::names::NameAnswer::Premium));
+                    return;
+                }
                 if let Some((client, pending)) = self.auths.remove(&id) {
                     let outcome = match auth::advance(pending) {
                         auth::Progress::Done(outcome) => outcome,
@@ -423,6 +467,8 @@ pub fn start(config: Config) -> Result<bool, String> {
         conns: HashMap::new(),
         backend_of: HashMap::new(),
         auths: HashMap::new(),
+        lookups: HashMap::new(),
+        names: crate::names::NameCache::default(),
         status_cache: None,
         roster: (0, 0),
         rate: crate::ratelimit::ConnectionRate::default(),

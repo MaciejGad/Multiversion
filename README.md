@@ -221,6 +221,10 @@ pumpkin_compression = false        # true keeps Pumpkin compressing its local li
 online_mode = true                 # verify players with Mojang
 session_server = "https://sessionserver.mojang.com"
 prevent_proxy_connections = false  # pass the client IP to Mojang
+offline_guests = false             # let players without an account join as guests (see below)
+protected_names = []               # names that must still log in with their account
+protect_premium_names = true       # every name a Minecraft account has must log in with it
+profile_server = "https://api.mojang.com"
 
 [status]
 version_name = ""                  # server-list text; empty = the allowed range, e.g. "1.16-26.3"
@@ -257,6 +261,25 @@ what is already there (comments included) as it is. Restart after editing.
 
 Clients on versions without a translator see the server as incompatible in the server list and get
 the kick message if they try anyway.
+
+### Guests without an account
+
+With `online_mode = true` and `offline_guests = true` a player without a Minecraft account can join
+as a guest, under an offline uuid made from their name, while names that matter still need their
+account:
+
+- Names in `protected_names` (any letter case) always log in with their account. Put the server's
+  own players and operators here.
+- With `protect_premium_names = true` the plugin asks the Mojang API (`profile_server`) whether an
+  account has the name. If one does, that name must log in with it, so a guest can never join as a
+  real player. Answers are remembered for an hour. If the API cannot be reached the guest is turned
+  away rather than let in unchecked.
+- A protected name joining without its account is told that the name belongs to an account. Some
+  clients without an account simply disconnect when asked to log in.
+
+Guests' names are not protected from each other: a guest who rejoins under a name another guest
+used gets that guest's player. Their skins are not shown, and a ban by name is easy to dodge (ban by
+IP instead). Players who log in with their account keep their usual uuid and data.
 
 ## What's translated for 26.2 clients
 

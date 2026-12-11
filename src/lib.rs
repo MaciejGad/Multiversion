@@ -14,6 +14,7 @@ pub mod color;
 pub mod config;
 pub mod crypto;
 pub mod i18n;
+pub mod names;
 pub mod net;
 pub mod platform;
 pub mod proto;
@@ -279,6 +280,7 @@ mod plugin {
                 listen: &config.listen.address,
                 backend: &config.backend.address,
                 online_mode: config.auth.online_mode,
+                offline_guests: config.auth.offline_guests,
             };
             for line in crate::banner::lines(&info) {
                 crate::log::info(&line);
