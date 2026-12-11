@@ -65,20 +65,23 @@ fn url_encode(s: &str) -> String {
 
 /// Starts `GET {session_server}/session/minecraft/hasJoined?username=..&serverId=..[&ip=..]`.
 pub fn start(session_server: &str, username: &str, server_hash: &str, ip: Option<&str>) -> Result<PendingAuth, String> {
-    let (scheme, rest) = session_server
-        .split_once("://")
-        .ok_or_else(|| format!("session_server has no scheme: {session_server}"))?;
-    let (authority, base_path) = rest.split_once('/').map_or((rest, ""), |(a, p)| (a, p));
-    let mut path = format!(
-        "/{}session/minecraft/hasJoined?username={}&serverId={}",
-        if base_path.is_empty() { String::new() } else { format!("{}/", base_path.trim_end_matches('/')) },
-        url_encode(username),
-        url_encode(server_hash)
-    );
+    let mut query = format!("session/minecraft/hasJoined?username={}&serverId={}", url_encode(username), url_encode(server_hash));
     if let Some(ip) = ip {
-        path.push_str("&ip=");
-        path.push_str(&url_encode(ip));
+        query.push_str("&ip=");
+        query.push_str(&url_encode(ip));
     }
+    get(session_server, &query)
+}
+
+/// Starts `GET {profile_server}/users/profiles/minecraft/{name}`: whether a Minecraft account
+/// has this name. Finishes like a session check: `Ok` with the account's profile if one has it,
+/// `InvalidSession` if none does.
+pub fn start_name_lookup(profile_server: &str, name: &str) -> Result<PendingAuth, String> {
+    get(profile_server, &format!("users/profiles/minecraft/{}", url_encode(name)))
+}
+
+fn get(server: &str, path_and_query: &str) -> Result<PendingAuth, String> {
+    let (scheme, authority, path) = crate::names::split_url(server, path_and_query)?;
     let headers = Fields::from_list(&[("user-agent".to_string(), b"multiversion-pumpkin-plugin".to_vec())])
         .map_err(|e| format!("headers: {e:?}"))?;
     let req = OutgoingRequest::new(headers);
@@ -86,7 +89,7 @@ pub fn start(session_server: &str, username: &str, server_hash: &str, ip: Option
     req.set_scheme(Some(&if scheme == "http" { Scheme::Http } else { Scheme::Https })).map_err(|()| "scheme")?;
     req.set_authority(Some(authority)).map_err(|()| "authority")?;
     req.set_path_with_query(Some(&path)).map_err(|()| "path")?;
-    // Without timeouts a session server that accepts the connection and then says nothing would
+    // Without timeouts a server that accepts the connection and then says nothing would
     // leave this request, and the memory it holds, waiting for ever.
     let options = RequestOptions::new();
     let _ = options.set_connect_timeout(Some(CONNECT_TIMEOUT_NS));
@@ -180,3 +183,4 @@ pub fn parse_profile(json: &[u8]) -> AuthOutcome {
         .unwrap_or_default();
     AuthOutcome::Ok(Profile { id, name, properties })
 }
+

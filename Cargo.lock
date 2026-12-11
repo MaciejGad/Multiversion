@@ -422,7 +422,7 @@ dependencies = [
 
 [[package]]
 name = "multiversion"
-version = "0.7.0"
+version = "0.7.0-hybrid.1"
 dependencies = [
  "aes",
  "cfb8",

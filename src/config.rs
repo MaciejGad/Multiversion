@@ -54,6 +54,58 @@ pub struct Auth {
     pub session_server: String,
     /// Reject players that connect through a proxy Mojang reports for their IP.
     pub prevent_proxy_connections: bool,
+    /// With `online_mode` on: let players without a Minecraft account join as offline guests,
+    /// except under the names below, which must still log in with their account.
+    pub offline_guests: bool,
+    /// Names that always log in with their Minecraft account (any letter case), even when
+    /// `offline_guests` is on: the server's own players and operators.
+    pub protected_names: Vec<String>,
+    /// With `offline_guests` on: any name that belongs to a Minecraft account must log in with
+    /// that account, so a guest can never take a real player's name.
+    pub protect_premium_names: bool,
+    /// Mojang API used to ask whether a name belongs to an account (`protect_premium_names`).
+    pub profile_server: String,
+}
+
+/// How a player logging in under a name is checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoginRoute {
+    /// Log in with a Minecraft account, checked with the session server.
+    Account,
+    /// Ask the Mojang API whether the name belongs to an account first.
+    LookUpName,
+    /// Join without an account, under an offline uuid made from the name.
+    Guest,
+}
+
+impl Auth {
+    /// Guests may join without an account while everyone else is still checked.
+    pub fn hybrid(&self) -> bool {
+        self.online_mode && self.offline_guests
+    }
+
+    pub fn is_protected(&self, name: &str) -> bool {
+        self.protected_names.iter().any(|p| p.trim().eq_ignore_ascii_case(name))
+    }
+
+    /// How a login under `name` is checked. `premium` is what the Mojang API said about the
+    /// name, if it was asked: whether an account has it.
+    pub fn route(&self, name: &str, premium: Option<bool>) -> LoginRoute {
+        if !self.online_mode {
+            return LoginRoute::Guest;
+        }
+        if !self.offline_guests || self.is_protected(name) {
+            return LoginRoute::Account;
+        }
+        if !self.protect_premium_names {
+            return LoginRoute::Guest;
+        }
+        match premium {
+            None => LoginRoute::LookUpName,
+            Some(true) => LoginRoute::Account,
+            Some(false) => LoginRoute::Guest,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -138,6 +190,10 @@ impl Default for Auth {
             online_mode: true,
             session_server: "https://sessionserver.mojang.com".into(),
             prevent_proxy_connections: false,
+            offline_guests: false,
+            protected_names: Vec::new(),
+            protect_premium_names: true,
+            profile_server: "https://api.mojang.com".into(),
         }
     }
 }
@@ -211,7 +267,12 @@ pub const FILE_HEADER: &str = "# multiversion: lets other Minecraft versions joi
 # range (\"1.21.5-26.3\"). allow = [\"*\"] (the default) or [] means every version the plugin can\n\
 # translate; deny wins over\n\
 # allow. Versions that share a protocol count as one: 1.19.2 = 1.19.1, 1.20.1 = 1.20, 1.20.4 = 1.20.3, 1.20.6 = 1.20.5, 1.21.1 = 1.21,\n\
-# 1.21.3 = 1.21.2, 1.21.8 = 1.21.7, 1.21.10 = 1.21.9. Example: allow = [\"1.21.*\", \"26.3\"], deny = [\"1.21\"].\n\n";
+# 1.21.3 = 1.21.2, 1.21.8 = 1.21.7, 1.21.10 = 1.21.9. Example: allow = [\"1.21.*\", \"26.3\"], deny = [\"1.21\"].\n\
+#\n\
+# [auth].offline_guests = true (with online_mode = true) lets players without a Minecraft account\n\
+# join as guests. Names in protected_names, and with protect_premium_names = true every name a\n\
+# Minecraft account has (asked at profile_server), must still log in with their account.\n\
+# Guests' names are not protected from each other.\n\n";
 
 impl Config {
     pub fn load_or_create(path: &str) -> Result<Self, String> {
@@ -706,5 +767,62 @@ mod snippet_tests {
             assert!(file.contains(line.as_str()), "{line} is in the settings file");
         }
         assert!(file.contains("1. Stop the server.") && file.contains("Keep port 25566 closed"));
+    }
+
+    fn auth(offline_guests: bool, protect_premium_names: bool) -> Auth {
+        Auth { offline_guests, protect_premium_names, protected_names: vec!["RokusPies103".into(), " Admin ".into()], ..Auth::default() }
+    }
+
+    #[test]
+    fn hybrid_login_is_off_by_default() {
+        let a = Auth::default();
+        assert!(!a.offline_guests && a.protect_premium_names && !a.hybrid());
+        assert_eq!(a.route("anyone", None), LoginRoute::Account);
+        assert_eq!(a.profile_server, "https://api.mojang.com");
+    }
+
+    #[test]
+    fn offline_mode_lets_everyone_in_as_a_guest() {
+        let a = Auth { online_mode: false, ..auth(true, true) };
+        assert!(!a.hybrid());
+        assert_eq!(a.route("RokusPies103", None), LoginRoute::Guest);
+    }
+
+    #[test]
+    fn protected_names_always_log_in_with_their_account() {
+        let a = auth(true, true);
+        assert!(a.hybrid());
+        for name in ["RokusPies103", "rokuspies103", "ROKUSPIES103", "admin"] {
+            assert_eq!(a.route(name, None), LoginRoute::Account, "{name}");
+            assert_eq!(a.route(name, Some(false)), LoginRoute::Account, "{name}");
+        }
+        assert!(!a.is_protected("RokusPies10"));
+    }
+
+    #[test]
+    fn other_names_are_looked_up_then_routed() {
+        let a = auth(true, true);
+        assert_eq!(a.route("mcrafter9526", None), LoginRoute::LookUpName);
+        assert_eq!(a.route("Notch", Some(true)), LoginRoute::Account);
+        assert_eq!(a.route("mcrafter9526", Some(false)), LoginRoute::Guest);
+    }
+
+    #[test]
+    fn without_the_premium_check_other_names_are_guests() {
+        let a = auth(true, false);
+        assert_eq!(a.route("Notch", None), LoginRoute::Guest);
+        assert_eq!(a.route("RokusPies103", None), LoginRoute::Account);
+    }
+
+    #[test]
+    fn hybrid_settings_are_read_and_added_to_an_older_file() {
+        let text = "[auth]\nonline_mode = true\noffline_guests = true\nprotected_names = [\"RokusPies103\"]\n";
+        let cfg: Config = toml::from_str(text).unwrap();
+        assert!(cfg.auth.hybrid() && cfg.auth.is_protected("rokuspies103") && cfg.auth.protect_premium_names);
+        let old: Config = toml::from_str("[auth]\nonline_mode = true\n").unwrap();
+        let filled = fill_missing("[auth]\nonline_mode = true\n", &old).expect("settings added");
+        for line in ["offline_guests = false", "protected_names = []", "protect_premium_names = true", "profile_server = \"https://api.mojang.com\""] {
+            assert!(filled.contains(line), "{line} in {filled}");
+        }
     }
 }

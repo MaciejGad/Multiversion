@@ -18,6 +18,8 @@ pub struct Info<'a> {
     pub listen: &'a str,
     pub backend: &'a str,
     pub online_mode: bool,
+    /// Guests may join without an account (`[auth].offline_guests`).
+    pub offline_guests: bool,
 }
 
 /// The lowest and highest version in a range like "1.21-26.3" or "1.21, 1.21.4-26.3", or `None`
@@ -57,7 +59,9 @@ pub fn lines(info: &Info) -> Vec<String> {
         .collect();
 
     let tr = |key: &str| crate::i18n::console(key, &[]);
-    let login = if info.online_mode {
+    let login = if info.online_mode && info.offline_guests {
+        format!("{} + {} {}", color::good(&tr("console.online")), color::warn(&tr("console.guest")), color::dim(&tr("banner.hybrid_detail")))
+    } else if info.online_mode {
         format!("{} {}", color::good(&tr("console.online")), color::dim(&tr("banner.online_detail")))
     } else {
         format!("{} {}", color::warn(&tr("console.offline")), color::dim(&tr("banner.offline_detail")))
@@ -85,7 +89,7 @@ mod tests {
     use super::*;
 
     fn info() -> Info<'static> {
-        Info { version: "1.2.3", range: "1.21-26.3", listen: "0.0.0.0:25565", backend: "127.0.0.1:25566", online_mode: true }
+        Info { version: "1.2.3", range: "1.21-26.3", listen: "0.0.0.0:25565", backend: "127.0.0.1:25566", online_mode: true, offline_guests: false }
     }
 
     fn strip(s: &str) -> String {
@@ -127,5 +131,20 @@ mod tests {
         assert!(lines[2].ends_with("1.21 ◆━━━━━━━━━━◆ 26.3"));
         assert!(lines.iter().any(|l| l.contains("listening on") && l.ends_with("0.0.0.0:25565")));
         assert!(lines.iter().any(|l| l.contains("login") && l.contains("online")));
+        assert!(!lines.iter().any(|l| l.contains("guest")));
+    }
+
+    #[test]
+    fn banner_shows_guests() {
+        let hybrid = Info { offline_guests: true, ..info() };
+        let lines: Vec<String> = lines(&hybrid).iter().map(|l| strip(l)).collect();
+        assert!(lines.iter().any(|l| l.contains("login") && l.contains("online + guest (offline)")), "{lines:?}");
+        // guests need online mode: without it everyone is offline anyway
+        let offline = Info { online_mode: false, offline_guests: true, ..info() };
+        assert!(lines_contain(&offline, "offline") && !lines_contain(&offline, "guest"));
+    }
+
+    fn lines_contain(info: &Info, text: &str) -> bool {
+        lines(info).iter().map(|l| strip(l)).any(|l| l.contains("login") && l.contains(text))
     }
 }
